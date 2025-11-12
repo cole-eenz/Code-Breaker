@@ -1,0 +1,159 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2761
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\margl1440\margr1440\vieww28600\viewh17980\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 .data\
+\
+EncryptedPhrase: .word 0x5f7fb06, 0xfb06f2f8, 0xc0704fb, 0xf9fbf7f3, 0x6f306fb, 0x700f809, 0xf805f30b, 0xf300f808, 0xf7080706, 0x60700f8, 0x8f3faf3, 0x4f5f2f7, 0xf7fdf5f4, 0x801f2f7, 0x1f5f304, 0xf2f6f7f7, 0x605f7ff, 0xf2f7f9f3, 0xfaf401f7, 0x0\
+\
+NewLine:        .asciiz "\\n"\
+\
+DecryptionSpace: .space 400 # 400 bytes of space, more than enough...\
+\
+.text\
+\
+main:\
+	addi $t0 $zero 0 #4 higher order bits of a byte\
+	addi $t1 $zero 1 #4 lower order bits of a byte \
+OuterLoop:\
+	beq $t0 16 EndOfOuterLoop #loop executes when the second part of the byte is less than 16\
+InnerLoop:\
+	beq $t1 15 EndOfInnerLoop #loop executes when the second part of the byte is less than 15\
+	sll $t4 $t0 4 #shift $t0 to accommodate lower order bits at the end\
+	addu $t4 $t4 $t1 #adding lower order bits at the end and store in $t4, $t4 is repeating byte\
+	sll $t5 $t4 8 #shifting the 1st byte to accommodate the 2nd byte\
+	addu $t5 $t5 $t4 #add 2nd repeating byte\
+	sll $t5 $t5 8 #shift to accommodate 3rd repeating byte\
+	addu $t5 $t5 $t4 #add 3rd repeating byte\
+	sll $t5 $t5 8 #shift to accommodate 4th repeating byte\
+	addu $t5 $t5 $t4 #add 4th repeating byte\
+	addi $sp $sp -16 #push the following values to the stack since they might be overwritten\
+	sw $t0 0($sp)\
+	sw $t1 4($sp)\
+	sw $t4 8($sp)\
+	sw $t5 12($sp)\
+	la $a0 EncryptedPhrase #load the encrypted phrase into memory\
+	add $a2 $zero $t5 #store the decrypting key into the second argument of AddAndVerify\
+	jal AddAndVerify\
+####pop values from stack\
+	lw $t0 0($sp)\
+	lw $t1 4($sp)\
+	lw $t4 8($sp)\
+	lw $t5 12($sp)\
+	addi $sp $sp 16 #increment stack pointer\
+	bne $v0 1 NextInnerLoopIteration #if decrypted phrase is not valid, move on to the next iteration\
+	addi $s1 $zero 0 #overwrite s1\
+Print:\
+	addiu $s1 $s1 1\
+	beq $s1 33 GoToNextLine\
+	addi $v0 $zero 4\
+	addu $a0 $zero $a1\
+	syscall\
+	j NextInnerLoopIteration\
+GoToNextLine:\
+	addi $s1 $zero 1\
+	addi $v0 $zero 4\
+	la $a0 NewLine\
+	syscall\
+	j Print\
+NextInnerLoopIteration:\
+	addiu $t1 $t1 1\
+	j InnerLoop\
+EndOfInnerLoop:\
+	addu $t1 $zero 0\
+	addiu $t0 $t0 1\
+	j OuterLoop\
+EndOfOuterLoop:\
+	addi $v0 $zero 10\
+	syscall\
+	\
+######WordDecrypt\
+WordDecrypt: \
+	addu $t1 $a0 $a1 #add $a0 and $a1\
+	addu $v0 $t1 $a2 #add $t1 and $a2\
+	sltu $v1 $v0 $a1 #check for overflow\
+	jr $ra\
+	\
+#########IsCandidate\
+IsCandidate:\
+	add $t1 $zero 255\
+	and $t2 $t1 $a0\
+	sltiu $t3 $t2 64 #sets register for t2 < 64\
+	bne $t3 0 Fail #if byte is less than 64, Invalid\
+	sltiu $t4 $t2 91 #sets register for t2 < 91\
+	bne $t4 1 Fail #if byte is greater than 90, Invalid\
+	srl $a0 $a0 8 #shifts bits to analyze next character\
+	beq $a0 0 Pass #if $a0 equals 0, all bits have been shifted, and thus all characters are valid\
+	j IsCandidate #isCandidate is called again if all the bits have not been shifted\
+Pass:\
+	add $v0 $zero 1 #Valid word\
+	jr $ra\
+Fail:\
+	add $v0 $zero 0 #Invalid word\
+	jr $ra\
+\
+#########AddAndVerify\
+AddAndVerify:\
+	lw $t0 0($a0)\
+	beq $t0 0 Zero\
+	addi $sp $sp -12 #decrement sp to store 3 vals\
+	sw $a0 0($sp) #first arg\
+	sw $a1 4($sp) #second arg\
+	sw $ra 8($sp) #return address\
+	j NotZero\
+Zero:\
+	sw $t0 0($a1)\
+	addi $v1 $zero 0 #if equal to zero, carry equals 0\
+	addi $v0 $zero 1 #the null word is valid\
+	jr $ra\
+NotZero:\
+	addi $a0 $a0 4\
+	addi $a1 $a1 4\
+	jal AddAndVerify\
+	bne $v0 1 Invalid #previous recurve result, if it is invalid all other recursions yield 0\
+	lw $a0 0($sp) #load arguments\
+	lw $a1 4($sp)\
+	lw $a0 0($a0) #load encrypted word\
+	sw $a2 0($sp) #1st pos. of stack overwritten by $a2, done to store key\
+	sw $a1 4($sp) #2nd pos. of stack overwritten by $a1, done to store decrypted word address\
+	add $a1 $zero $a2 #key is stored in 1st argument of WordDecrypt\
+	add $a2 $zero $v1 #carry is stored in 2nd argument of NotZero\
+	jal WordDecrypt\
+	lw $a2 0($sp) #restore key\
+	lw $a1 4($sp) #restore decrypted word address\
+	sw $v0 0($sp)  #store decrypted word\
+	add $a0 $zero $v0 #decrypted word is stored in 1st argument of IsCandidate\
+	jal IsCandidate\
+	lw $t1 0($sp) #restore decrypted word\
+	lw $ra 8($sp) #restore return address\
+	addi $sp $sp 12 #pop stack\
+	sw $t1 0($a1) #store decrypted word\
+	jr $ra #return to previous recursive call\
+	\
+Invalid:\
+	lw $a0 0($sp)\
+	lw $a1 4($sp)\
+	lw $ra 8($sp)\
+	addi $sp $sp 12\
+	jr $ra #return to previous recursive call, will ultimately yield 0\
+\
+\
+	\
+\
+	\
+	\
+\
+	\
+	\
+	\
+	\
+	\
+\
+	\
+	\
+	\
+	\
+	}
